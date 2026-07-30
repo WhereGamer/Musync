@@ -2607,8 +2607,18 @@ async function loadLyrics(t){
   try{
     const c=localStorage.getItem(key);
     if(c){
-      if(myReq!==_lyrReqId) return;  // a newer track's load started while this synchronous-ish read was in flight
-      lyrData=JSON.parse(c); _renderLyr(); return;
+      const parsed=JSON.parse(c);
+      // A cache entry claiming synced but with no actual line data is
+      // exactly the shape a past version of the save path produced —
+      // treat it as corrupt rather than trusting it, so anyone who
+      // already has one of these gets a fresh, correctly-parsed fetch
+      // instead of being stuck seeing raw timecoded text forever.
+      const corrupt = parsed.synced && (!parsed.lines || !parsed.lines.length);
+      if(!corrupt){
+        if(myReq!==_lyrReqId) return;  // a newer track's load started while this synchronous-ish read was in flight
+        lyrData=parsed; _renderLyr(); return;
+      }
+      try{localStorage.removeItem(key)}catch(e){}
     }
   }catch(e){}
   try{
@@ -3149,7 +3159,17 @@ async function saveEdit(){
   const cf=document.getElementById('edit-cov-f').files[0];
   if(cf){const fd=new FormData();fd.append('file',cf);await fetch('/api/cover/'+enc(_editFn),{method:'POST',body:fd})}
   const lt=document.getElementById('et-lyr').value;
-  if(lt){const synced=/\[\d{1,2}:\d{2}/.test(lt);await fetch('/api/lyrics/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fn:_editFn,text:lt,synced})});try{localStorage.setItem('lyr:'+_editFn,JSON.stringify({synced,lines:[],plain:lt,source:'manual'}))}catch(e){}}
+  if(lt){
+    const synced=/\[\d{1,2}:\d{2}/.test(lt);
+    await fetch('/api/lyrics/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fn:_editFn,text:lt,synced})});
+    // Don't cache a client-guessed shape here — {lines:[]} with synced:true
+    // was rendering as raw unparsed text forever afterward (the render
+    // path falls back to plain text whenever lines is empty, regardless
+    // of the synced flag). The server already re-parses correctly via
+    // parse_lrc() on the next load, so just clear any stale cache and
+    // let that happen.
+    try{localStorage.removeItem('lyr:'+_editFn)}catch(e){}
+  }
   document.getElementById('edit-st').textContent='Saved!';
   closeSheets(); await refresh(); toast('Track updated');
 }

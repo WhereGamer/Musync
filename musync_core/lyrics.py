@@ -284,15 +284,34 @@ class LRCLibProvider(LyricsProvider):
 REMOTE_SOURCES = (BetterLyricsProvider(), LRCLibProvider())
 
 
+def _lyrics_quality(res: Optional[dict]) -> int:
+    """Ranks a result's sync precision — word/syllable-level (2) > plain
+    synced lines (1) > unsynced text (0) > nothing (-1). Mirrors the
+    core idea of Better Lyrics' own internal source-priority list (see
+    https://github.com/better-lyrics/better-lyrics): syllable/word-level
+    sources are tried before line-level, which are tried before
+    unsynced — used to pick the BEST result actually found across the
+    providers queried, not just whichever happened to respond first."""
+    if not res:
+        return -1
+    if not res.get("synced"):
+        return 0
+    return 2 if any(l.get("words") for l in (res.get("lines") or [])) else 1
+
+
 def _fetch_remote(title: str, artist: str, album: str = "", duration=0) -> Optional[dict]:
+    best, best_score = None, -1
     for provider in REMOTE_SOURCES:
         try:
             res = provider.fetch(title, artist, album, duration)
         except Exception:
             res = None
-        if res:
-            return res
-    return None
+        score = _lyrics_quality(res)
+        if score > best_score:
+            best, best_score = res, score
+        if best_score >= 2:
+            break  # already word/syllable-level, the best tier possible — no need to query further
+    return best
 
 
 def _online_lrc_file(video_id: str) -> Path:
